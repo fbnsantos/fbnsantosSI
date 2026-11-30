@@ -202,6 +202,10 @@ a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin
 - **Programas (formato OpenAI)**, com as chaves de *API / IA*: `GET /api/llm/v1/models`, `POST /api/llm/v1/chat/completions`
   (com ou sem `stream`; espera até 110 s), `POST /api/llm/v1/embeddings`, `GET /api/llm/nodes`; para respostas longas,
   `POST /api/llm/jobs` → `GET /api/llm/jobs/{id}?wait=20` / `DELETE`.
+- **Conversas** (*Computadores IA → Conversas*): chat no backoffice com a resposta a aparecer ao vivo. Cada conversa guarda
+  o histórico, que o modelo recebe de novo a cada mensagem (até ~24 mil caracteres; as mais antigas ficam de fora), as suas
+  instruções e o modelo (pode mudar a meio). A **memória permanente** são notas sobre si e as suas preferências, juntas a
+  todas as conversas que a tenham ligada; edita-se no painel ao lado ou com **Lembrar** numa mensagem.
 - **No próprio site:** `llm_chat($modelo, $mensagens)` corre um pedido e espera pela resposta.
 - **Alojamento partilhado:** cada agente ligado e cada pedido à espera ocupam um processo PHP enquanto esperam;
   com poucos PCs não é problema. O Mod_Security pode bloquear pedidos cujo texto pareça código ou SQL.

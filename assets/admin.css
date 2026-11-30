@@ -258,3 +258,27 @@ details.card[open] > summary { margin-bottom: 14px; }
 .EasyMDEContainer .editor-preview pre, .EasyMDEContainer .editor-preview-side pre { background: var(--bg); }
 .table tr.is-current td { background: var(--bg); }
 .editor-preview table td, .editor-preview table th, .editor-preview-side table td, .editor-preview-side table th { border: 1px solid var(--line); padding: 4px 8px; }
+
+/* Conversas (Computadores IA) */
+.chat-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+.chat-side .card { margin-bottom: 16px; }
+.chat-side textarea { width: 100%; font-size: 0.85rem; }
+.chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 360px; overflow: auto; }
+.chat-list li { padding: 6px 8px; border-radius: 6px; display: grid; }
+.chat-list li.active { background: var(--bg); }
+.chat-list a { text-decoration: none; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-log { display: grid; gap: 12px; margin-bottom: 16px; }
+.chat-msg { max-width: 88%; padding: 10px 14px; border-radius: 12px; background: var(--bg); }
+.chat-msg.user { justify-self: end; background: var(--accent); color: var(--accent-fg); }
+.chat-msg.user .chat-meta, .chat-msg.user .chat-meta .link { color: inherit; opacity: 0.8; }
+.chat-msg.error { border: 1px solid var(--danger); }
+.chat-meta { font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; display: flex; gap: 10px; align-items: center; }
+.chat-meta .link { font-size: 0.75rem; }
+.chat-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.chat-form textarea { width: 100%; }
+.chat-send { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.chat-send select { max-width: 320px; }
+.chat-stop { margin-bottom: 12px; }
+.chat-settings { margin-top: 16px; }
+.chat-settings form { margin-top: 8px; }
+@media (max-width: 900px) { .chat-layout { grid-template-columns: 1fr; } .chat-main { order: -1; } }

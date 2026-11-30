@@ -5,7 +5,7 @@ $online = array_filter($nodes, 'llm_node_online');
 ?>
 <div class="head">
     <h1>Computadores IA</h1>
-    <div class="actions"><a class="btn" href="/admin/api">Chaves da API</a></div>
+    <div class="actions"><a class="btn primary" href="/admin/llm/chat">Conversas</a> <a class="btn" href="/admin/api">Chaves da API</a></div>
 </div>
 <p class="muted">Computadores com modelos a correr no <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>, ligados ao site
     por um pequeno agente em Python. O agente liga <strong>ele</strong> ao site (por HTTPS): o Ollama nunca fica exposto à internet
@@ -101,6 +101,7 @@ $online = array_filter($nodes, 'llm_node_online');
 
 <section class="card">
     <h2>Experimentar</h2>
+    <p class="hint">Pergunta única. Para conversar com histórico e memória, use as <a href="/admin/llm/chat">Conversas</a>.</p>
     <?php if (!$models): ?>
         <p class="muted">Nenhum modelo disponível: ligue um computador com o agente a correr.</p>
     <?php else: ?>

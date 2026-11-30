@@ -302,6 +302,26 @@ function migrate(PDO $pdo): void
         finished_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS llm_jobs_status ON llm_jobs (status, id);
+    CREATE TABLE IF NOT EXISTS llm_chats (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        system TEXT NOT NULL DEFAULT '',
+        use_memory INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS llm_chat_messages (
+        id INTEGER PRIMARY KEY,
+        chat_id INTEGER NOT NULL REFERENCES llm_chats(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        job_uid TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'done',
+        model TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS llm_chat_messages_chat ON llm_chat_messages (chat_id, id);
     SQL);
 
     foreach (['pages', 'posts'] as $table) {
