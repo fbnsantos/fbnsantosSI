@@ -21,6 +21,7 @@ import json
 import os
 import platform
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -40,6 +41,34 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+def ssl_context():
+    """
+    Contexto HTTPS que verifica sempre o certificado do site. O Python instalado a partir de python.org no macOS
+    não traz certificados de raiz (é preciso correr "Install Certificates.command"); nesse caso usa-se o certifi,
+    se existir, ou as autoridades de raiz do próprio macOS.
+    """
+    ctx = ssl.create_default_context()
+    if ctx.cert_store_stats().get("x509_ca", 0):
+        return ctx
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        pass
+    if sys.platform == "darwin":
+        try:
+            pem = subprocess.check_output(["security", "find-certificate", "-a", "-p",
+                                           "/System/Library/Keychains/SystemRootCertificates.keychain"],
+                                          text=True, timeout=20)
+            ctx.load_verify_locations(cadata=pem)
+        except Exception:
+            pass
+    return ctx
+
+
+SSL_CTX = None
+
+
 class HttpError(Exception):
     def __init__(self, status, message):
         super().__init__(f"HTTP {status}: {message}")
@@ -55,8 +84,13 @@ def http(method, url, data=None, token=None, timeout=60):
         req.add_header("Content-Type", "application/json")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
+    global SSL_CTX
+    ctx = None
+    if url.startswith("https://"):
+        SSL_CTX = SSL_CTX or ssl_context()
+        ctx = SSL_CTX
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             raw = r.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
@@ -318,6 +352,13 @@ def main():
             r = http("POST", cfg["site"] + "/api/nodes/pair", {"code": a.codigo, "info": info})
         except HttpError as e:
             sys.exit(f"Não foi possível emparelhar: {e}")
+        except (urllib.error.URLError, OSError) as e:
+            reason = getattr(e, "reason", e)
+            hint = ""
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                hint = ("\nO Python não encontrou os certificados de raiz. No macOS, abra a pasta Aplicações → Python 3.x"
+                        " e corra «Install Certificates.command», ou instale-os com: python3 -m pip install certifi")
+            sys.exit(f"Sem ligação a {cfg['site']}: {reason}{hint}")
         cfg["token"] = r["token"]
         save_config(cfg)
         log(f"Emparelhado como «{r['node']['name']}». Chave guardada em {CONFIG}")
