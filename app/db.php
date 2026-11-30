@@ -264,6 +264,44 @@ function migrate(PDO $pdo): void
         created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS md_doc_revisions_doc ON md_doc_revisions (doc_id, id);
+    CREATE TABLE IF NOT EXISTS llm_nodes (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL DEFAULT '',
+        token_prefix TEXT NOT NULL DEFAULT '',
+        pair_hash TEXT NOT NULL DEFAULT '',
+        pair_expires INTEGER NOT NULL DEFAULT 0,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        info TEXT NOT NULL DEFAULT '{}',
+        models TEXT NOT NULL DEFAULT '[]',
+        loaded TEXT NOT NULL DEFAULT '[]',
+        max_jobs INTEGER NOT NULL DEFAULT 1,
+        last_seen INTEGER NOT NULL DEFAULT 0,
+        last_ip TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS llm_jobs (
+        id INTEGER PRIMARY KEY,
+        uid TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL DEFAULT 'chat',
+        model TEXT NOT NULL,
+        request TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        node_id INTEGER,
+        source TEXT NOT NULL DEFAULT '',
+        token_id INTEGER,
+        output TEXT NOT NULL DEFAULT '',
+        result TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        heartbeat_at INTEGER,
+        finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS llm_jobs_status ON llm_jobs (status, id);
     SQL);
 
     foreach (['pages', 'posts'] as $table) {

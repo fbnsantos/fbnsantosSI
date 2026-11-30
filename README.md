@@ -185,6 +185,27 @@ lado a lado) e histórico de versões. Servem para planear e escrever em conjunt
   no editor aparece um aviso quando um assistente grava uma versão nova.
 - O texto vindo da API é tratado como não confiável: a pré-visualização passa pelo DOMPurify.
 
+## Computadores IA (modelos Ollama)
+
+Liga computadores com modelos a correr no [Ollama](https://ollama.com) ao site, para os usar no backoffice e
+a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin_llm.php`, agente em `app/agent/ollama_agente.py`.
+
+- **Como funciona:** cada computador corre um agente em Python (só biblioteca padrão, Python 3.9+) que liga **ele** ao site
+  por HTTPS: dá sinal de vida a cada 30 s com os modelos instalados, pergunta se há pedidos (espera até 20 s por cada pergunta),
+  corre-os no Ollama local e devolve a resposta aos bocados. O Ollama fica só em `127.0.0.1`; o agente só conversa,
+  gera texto e calcula embeddings (nunca instala nem apaga modelos).
+- **Ligar um PC:** backoffice → *Computadores IA* → *Criar código de ligação* → no PC
+  `python ollama_agente.py --site https://fbnsantos.com --codigo XXXX-XXXX` (uma vez; depois só `python ollama_agente.py`;
+  `--instalar` põe-no a arrancar com o Windows; `--modelos a,b` limita os modelos partilhados; `--max-pedidos 2` corre dois em paralelo).
+- **Fila:** os pedidos vão para um PC ligado que tenha o modelo. Se o PC deixar de responder, o pedido volta à fila (uma vez);
+  sem PC disponível em 10 min dá erro. O histórico fica 30 dias.
+- **Programas (formato OpenAI)**, com as chaves de *API / IA*: `GET /api/llm/v1/models`, `POST /api/llm/v1/chat/completions`
+  (com ou sem `stream`; espera até 110 s), `POST /api/llm/v1/embeddings`, `GET /api/llm/nodes`; para respostas longas,
+  `POST /api/llm/jobs` → `GET /api/llm/jobs/{id}?wait=20` / `DELETE`.
+- **No próprio site:** `llm_chat($modelo, $mensagens)` corre um pedido e espera pela resposta.
+- **Alojamento partilhado:** cada agente ligado e cada pedido à espera ocupam um processo PHP enquanto esperam;
+  com poucos PCs não é problema. O Mod_Security pode bloquear pedidos cujo texto pareça código ou SQL.
+
 ## Redes sociais e Destaques
 
 **Do site para o LinkedIn** (`app/linkedin.php`): no fundo do editor de cada artigo ou página publicada há o cartão

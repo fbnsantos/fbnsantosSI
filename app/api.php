@@ -48,8 +48,16 @@ function route_api(string $sub, string $method): void
             route_api_doc(substr($sub, 4), $method);
         }
 
+        // Computadores com Ollama: autenticados pela chave própria de cada PC (app/llm.php).
+        if (str_starts_with($sub, '/nodes/')) {
+            route_api_nodes(substr($sub, 6), $method);
+        }
+
         $token = api_auth();
 
+        if (str_starts_with($sub, '/llm/')) {
+            route_api_llm(substr($sub, 4), $method, $token);
+        }
         if ($sub === '/site' && $method === 'GET') {
             api_send(api_site());
         }
@@ -456,6 +464,7 @@ function api_index(): array
         'openapi' => abs_url('/api/openapi.json'),
         'auth' => 'Authorization: Bearer <chave> (criada no backoffice em API / IA)',
         'documents' => 'Documentos Markdown: ' . abs_url('/api/doc/openapi.json') . ' (chave própria de cada documento)',
+        'llm' => 'Modelos LLM dos computadores ligados (formato OpenAI): ' . abs_url('/api/llm/v1') . ' (chaves da API)',
     ];
 }
 

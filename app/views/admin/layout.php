@@ -10,6 +10,7 @@ $nav = [
     '/admin/research' => 'Investigação',
     '/admin/activities' => 'Palestras e prémios',
     '/admin/docs' => 'Documentos MD',
+    '/admin/llm' => 'Computadores IA',
     '/admin/media' => 'Imagens',
     '/admin/social' => 'Redes sociais',
     '/admin/settings' => 'Definições',
