@@ -142,9 +142,17 @@ def sync(cfg):
         tmp = target.with_name(target.name + ".novo")
         tmp.write_bytes(data)
         os.replace(tmp, target)
-        log(f"Atualizado: {name}")
+        log(f"Atualizado: {name} ({target})")
         launcher_changed |= target == LAUNCHER
     return manifest["version"], launcher_changed
+
+
+def update_failed(cfg, e):
+    """Guarda o motivo (aparece no backoffice) e espera 10 min antes de tentar sozinho outra vez."""
+    log("Não foi possível atualizar o agente:", e)
+    cfg["update_error"] = f"{e}"[:300] or type(e).__name__
+    cfg["update_retry_after"] = time.time() + 600
+    save_config(cfg)
 
 
 def restore_backup(name):
@@ -282,22 +290,27 @@ def main():
     save_config(cfg)
 
     core_path = targets()["agente_core.py"]
+    forced = False
     while True:
         # 1. Ficheiros do site (sempre da primeira vez; depois só se as atualizações estiverem ligadas).
         if cfg["auto_update"] or not core_path.exists():
+            if forced:
+                cfg.pop("agent_bad", None)  # pedido no backoffice: volta a experimentar mesmo uma versão que falhou
             try:
                 version, launcher_changed = sync(cfg)
                 if version != cfg.get("agent_version"):
                     cfg["agent_prev"], cfg["agent_version"] = cfg.get("agent_version", ""), version
-                    save_config(cfg)
+                for k in ("update_error", "update_retry_after"):
+                    cfg.pop(k, None)
+                save_config(cfg)
                 if launcher_changed:
                     restart(a.log)
             except HttpError as e:
                 if e.status in (401, 403):
                     sys.exit(f"O site recusou a chave: {e}\nGere um código novo no backoffice e corra com --codigo.")
-                log("Não foi possível verificar atualizações:", e)
+                update_failed(cfg, e)
             except Exception as e:
-                log("Não foi possível verificar atualizações:", e)
+                update_failed(cfg, e)
             if not core_path.exists():
                 log("Ainda não há núcleo do agente neste computador; nova tentativa em 30 s.")
                 time.sleep(30)
@@ -317,11 +330,13 @@ def main():
             if version and restore_backup("agente_core.py"):
                 log(f"Voltei à versão anterior; a versão {version} do site fica de lado até haver outra.")
                 cfg["agent_bad"], cfg["agent_version"] = version, cfg.get("agent_prev", "")
+                cfg["update_error"] = f"A versão {version} falhou ao arrancar ({e!r:.200}); voltou à anterior."
                 save_config(cfg)
             time.sleep(10)
             continue
-        if result != "update":
+        if result not in ("update", "update!"):
             return
+        forced = result == "update!"
         log("A atualizar o agente…")
 
 if __name__ == "__main__":

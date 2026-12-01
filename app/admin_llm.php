@@ -22,7 +22,7 @@ function route_admin_llm(string $sub, string $method): bool
         $id = (int) db()->lastInsertId();
         $_SESSION['llm_pair'] = ['id' => $id, 'code' => llm_node_new_code($id)];
         redirect('/admin/llm#ligar');
-    } elseif (preg_match('#^/llm/nodes/(\d+)/(code|toggle|delete|rename)$#', $sub, $m) && $method === 'POST') {
+    } elseif (preg_match('#^/llm/nodes/(\d+)/(code|toggle|delete|rename|update)$#', $sub, $m) && $method === 'POST') {
         $id = (int) $m[1];
         match ($m[2]) {
             'code' => $_SESSION['llm_pair'] = ['id' => $id, 'code' => llm_node_new_code($id)],
@@ -30,9 +30,13 @@ function route_admin_llm(string $sub, string $method): bool
             'rename' => db()->prepare('UPDATE llm_nodes SET name = ? WHERE id = ?')
                 ->execute([mb_substr(trim((string) ($_POST['name'] ?? '')), 0, 80) ?: 'Computador', $id]),
             'delete' => llm_node_delete($id),
+            'update' => db()->prepare('UPDATE llm_nodes SET update_req = 1 WHERE id = ?')->execute([$id]),
         };
         if ($m[2] === 'delete') {
             flash('Computador removido. A chave dele deixou de funcionar.');
+        } elseif ($m[2] === 'update') {
+            flash('Pedido enviado: o agente atualiza-se no próximo sinal de vida (até 30 s), depois de acabar os pedidos em curso. '
+                . 'Se o computador estiver desligado, atualiza-se quando voltar a ligar.');
         }
         redirect('/admin/llm' . ($m[2] === 'code' ? '#ligar' : ''));
     } elseif ($sub === '/llm/test' && $method === 'POST') {

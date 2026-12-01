@@ -79,7 +79,8 @@ def machine_info(ollama, version):
 # ---------- Agente ----------
 
 class Agent:
-    def __init__(self, site, token, ollama, max_jobs, allow, version, auto_update, skip_version):
+    def __init__(self, site, token, ollama, max_jobs, allow, version, auto_update, skip_version,
+                 update_error="", retry_after=0):
         self.site = site.rstrip("/")
         self.token = token
         self.ollama = ollama.rstrip("/")
@@ -89,9 +90,12 @@ class Agent:
         self.auto_update = auto_update
         self.skip_version = skip_version  # versão que já falhou ao arrancar: não insistir
         self.update_to = None
+        self.forced = False
+        self.retry_after = retry_after  # a última atualização falhou: só volta a tentar sozinho depois disto
         self.busy = 0
         self.lock = threading.Lock()
         self.info = machine_info(self.ollama, version)
+        self.info["update_error"] = update_error  # aparece no backoffice
         self.last_heartbeat = 0
 
     def api(self, method, path, data=None, timeout=60):
@@ -116,8 +120,14 @@ class Agent:
         r = self.api("POST", "/heartbeat", {"info": self.info, "models": models, "loaded": loaded, "max_jobs": self.max_jobs})
         self.last_heartbeat = time.time()
         site_version = r.get("agent_version")
-        if (self.auto_update and site_version and site_version != self.version
-                and site_version != self.skip_version and not self.update_to):
+        if r.get("update_now") and not self.auto_update:
+            log("O backoffice pediu para atualizar, mas as atualizações estão desligadas neste computador (--atualizar liga-as).")
+        elif r.get("update_now") and site_version:
+            # Pedido explícito do backoffice: atualiza já, mesmo que esta versão tenha falhado antes.
+            self.update_to, self.forced = site_version, True
+            log(f"O backoffice pediu para atualizar o agente ({site_version}); atualiza assim que acabar os pedidos em curso.")
+        elif (self.auto_update and site_version and site_version != self.version and site_version != self.skip_version
+              and not self.update_to and time.time() >= self.retry_after):
             self.update_to = site_version
             log(f"Há uma versão nova do agente no site ({site_version}); atualiza assim que acabar os pedidos em curso.")
         return r, models
@@ -134,7 +144,7 @@ class Agent:
                 if self.update_to:
                     # Não aceita pedidos novos; quando os atuais acabarem, o lançador atualiza e volta a arrancar.
                     if self.busy == 0:
-                        return "update"
+                        return "update!" if self.forced else "update"
                     time.sleep(0.5)
                     continue
                 if self.busy >= self.max_jobs:
@@ -255,10 +265,12 @@ class Agent:
 # ---------- Entrada (chamada pelo lançador) ----------
 
 def run(launcher, cfg, version):
-    """Corre até ser parado; devolve "update" quando o site tem uma versão nova e já não há pedidos em curso."""
+    """Corre até ser parado; devolve "update" (ou "update!", se pedido no backoffice) quando há uma versão nova
+    no site e já não há pedidos em curso."""
     global http, HttpError, log
     http, HttpError, log = launcher.http, launcher.HttpError, launcher.log
     allow = [m.strip() for m in str(cfg.get("models") or "").split(",") if m.strip()]
     agent = Agent(cfg["site"], cfg["token"], cfg["ollama"], max(1, int(cfg["max_jobs"])), allow, version,
-                  cfg.get("auto_update", True), cfg.get("agent_bad"))
+                  cfg.get("auto_update", True), cfg.get("agent_bad"), cfg.get("update_error", ""),
+                  cfg.get("update_retry_after", 0))
     return agent.run()

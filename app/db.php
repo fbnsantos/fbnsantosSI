@@ -324,6 +324,12 @@ function migrate(PDO $pdo): void
     CREATE INDEX IF NOT EXISTS llm_chat_messages_chat ON llm_chat_messages (chat_id, id);
     SQL);
 
+    // Pedido do backoffice para o agente se atualizar já (mesmo uma versão que antes falhou).
+    $cols = array_column($pdo->query('PRAGMA table_info(llm_nodes)')->fetchAll(), 'name');
+    if (!in_array('update_req', $cols, true)) {
+        $pdo->exec('ALTER TABLE llm_nodes ADD COLUMN update_req INTEGER NOT NULL DEFAULT 0');
+    }
+
     // Raciocínio dos modelos que «pensam» antes de responder (qwen3, deepseek-r1, gpt-oss…), à parte da resposta.
     foreach (['llm_jobs', 'llm_chat_messages'] as $table) {
         $cols = array_column($pdo->query("PRAGMA table_info($table)")->fetchAll(), 'name');

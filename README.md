@@ -202,7 +202,8 @@ a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin
   publicar alterações a estes ficheiros: o site anuncia uma versão nova (impressão digital dos ficheiros) no sinal de vida e
   cada agente, quando acaba os pedidos em curso, descarrega o que mudou (confere o SHA-256 e se compila), recarrega o núcleo
   e, se o lançador também mudou, reinicia-se. Se a versão nova rebentar, volta à anterior e ignora essa versão.
-  `--sem-atualizar` desliga isto num PC (`--atualizar` volta a ligar). O backoffice mostra a versão de cada agente.
+  `--sem-atualizar` desliga isto num PC (`--atualizar` volta a ligar). O backoffice mostra a versão de cada agente, o motivo
+  se a atualização falhou (o agente volta a tentar sozinho ao fim de 10 min) e um botão **Atualizar agora**.
   Atenção: quem conseguir alterar estes ficheiros no servidor corre código em todos os PCs ligados.
 - **Fila:** os pedidos vão para um PC ligado que tenha o modelo. Se o PC deixar de responder, o pedido volta à fila (uma vez);
   sem PC disponível em 10 min dá erro. O histórico fica 30 dias.

@@ -329,7 +329,7 @@ function llm_clean_models(mixed $list): array
 function llm_clean_info(mixed $info): array
 {
     $out = [];
-    foreach (['hostname', 'os', 'cpu', 'ram_gb', 'gpu', 'ollama', 'agent', 'python'] as $k) {
+    foreach (['hostname', 'os', 'cpu', 'ram_gb', 'gpu', 'ollama', 'agent', 'python', 'update_error'] as $k) {
         if (isset($info[$k]) && is_scalar($info[$k])) {
             $out[$k] = mb_substr((string) $info[$k], 0, 200);
         }
@@ -369,7 +369,11 @@ function route_api_nodes(string $sub, string $method): never
             max(1, min(8, (int) ($b['max_jobs'] ?? 1))),
             time(), client_ip(), $node['id'],
         ]);
-        api_send(['ok' => true, 'name' => $node['name'], 'heartbeat_every' => 30, 'agent_version' => llm_agent_manifest()['version']]);
+        if ($forced = (int) ($node['update_req'] ?? 0)) {
+            db()->prepare('UPDATE llm_nodes SET update_req = 0 WHERE id = ?')->execute([$node['id']]);
+        }
+        api_send(['ok' => true, 'name' => $node['name'], 'heartbeat_every' => 30,
+            'agent_version' => llm_agent_manifest()['version'], 'update_now' => (bool) $forced]);
     }
 
     if ($sub === '/agent' && $method === 'GET') {

@@ -59,7 +59,16 @@ $agentVersion = llm_agent_manifest()['version'];
                                 <?php if ($av === $agentVersion): ?>
                                     <span class="muted">Agente <?= e($av) ?> · atualizado</span>
                                 <?php elseif (preg_match('/^[0-9a-f]{10}$/', $av)): ?>
-                                    <span class="badge draft" title="Atualiza-se sozinho quando acabar os pedidos em curso (ou tem as atualizações desligadas com --sem-atualizar).">Agente <?= e($av) ?> · a atualizar</span>
+                                    <?php if (($info['update_error'] ?? '') !== ''): ?>
+                                        <span class="badge draft">Agente <?= e($av) ?> · a atualização falhou</span>
+                                        <div class="muted small"><?= e($info['update_error']) ?></div>
+                                    <?php elseif (!$isOn): ?>
+                                        <span class="badge" title="Atualiza-se sozinho quando voltar a ligar.">Agente <?= e($av) ?> · desatualizado (desligado)</span>
+                                    <?php else: ?>
+                                        <span class="badge draft" title="Atualiza-se sozinho quando acabar os pedidos em curso (até 30 s), a não ser que tenha as atualizações desligadas (--sem-atualizar) ou esta versão tenha falhado antes.">Agente <?= e($av) ?> · a atualizar</span>
+                                    <?php endif; ?>
+                                    <form method="post" action="/admin/llm/nodes/<?= $id ?>/update" class="inline"><?= csrf_field() ?>
+                                        <button class="btn small">Atualizar agora</button></form>
                                 <?php else: ?>
                                     <span class="badge draft" title="Versão sem atualizações automáticas: descarregue o ollama_agente.py de novo e corra-o (não precisa de código novo).">Agente <?= e($av) ?> · antigo, descarregue de novo</span>
                                 <?php endif; ?>
