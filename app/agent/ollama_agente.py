@@ -2,10 +2,13 @@
 """
 Agente que liga este computador (com Ollama) ao backoffice do site.
 
-O agente liga ELE ao site por HTTPS: dá sinal de vida com os modelos instalados, pergunta se há pedidos,
-corre-os no Ollama local e devolve a resposta aos bocados. O Ollama continua só em 127.0.0.1 — nunca fica
-exposto à internet — e o agente só aceita conversar, gerar texto e calcular embeddings
-(nunca instala nem apaga modelos por ordem do site).
+Este ficheiro é o LANÇADOR: emparelha o computador, vai buscar ao site o núcleo do agente (agente_core.py),
+mantém-no atualizado e corre-o. Quando o site tem uma versão nova (basta publicar os ficheiros em app/agent/),
+o agente acaba os pedidos em curso, descarrega os ficheiros que mudaram e volta a arrancar sozinho —
+incluindo este, se também tiver mudado. Não é preciso ir ao computador.
+
+Cada ficheiro descarregado tem de ter a impressão digital (SHA-256) que o site anuncia e de compilar sem erros;
+se a versão nova não arrancar, volta à anterior. Para desligar as atualizações: --sem-atualizar.
 
 Só usa a biblioteca padrão do Python (3.9+): não é preciso instalar nada.
 
@@ -17,24 +20,25 @@ Arrancar sozinho ao entrar no Windows:
     python ollama_agente.py --instalar
 """
 import argparse
+import hashlib
 import json
 import os
 import platform
-import socket
+import shutil
 import ssl
 import subprocess
 import sys
-import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0"
+LAUNCHER_VERSION = "2.0"
 CONFIG = Path.home() / ".ollama_agente.json"
-UA = f"fbn-ollama-agent/{VERSION} (Python {platform.python_version()})"
-HEARTBEAT_EVERY = 30
-SEND_EVERY = 0.7  # segundos entre envios de bocados da resposta
+CODE_DIR = Path.home() / ".ollama_agente"  # onde fica o núcleo descarregado do site
+LAUNCHER = Path(__file__).resolve()
+UA = f"fbn-ollama-agent/{LAUNCHER_VERSION} (Python {platform.python_version()})"
 
 
 def log(*a):
@@ -75,11 +79,11 @@ class HttpError(Exception):
         self.status = status
 
 
-def http(method, url, data=None, token=None, timeout=60):
+def http(method, url, data=None, token=None, timeout=60, raw=False):
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(url, data=body, method=method)
     req.add_header("User-Agent", UA)
-    req.add_header("Accept", "application/json")
+    req.add_header("Accept", "*/*" if raw else "application/json")
     if body is not None:
         req.add_header("Content-Type", "application/json")
     if token:
@@ -91,8 +95,10 @@ def http(method, url, data=None, token=None, timeout=60):
         ctx = SSL_CTX
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-            raw = r.read()
-            return json.loads(raw) if raw else {}
+            content = r.read()
+            if raw:
+                return content
+            return json.loads(content) if content else {}
     except urllib.error.HTTPError as e:
         try:
             msg = json.loads(e.read()).get("error", {}).get("message", "")
@@ -101,191 +107,73 @@ def http(method, url, data=None, token=None, timeout=60):
         raise HttpError(e.code, msg) from None
 
 
-# ---------- Informação do computador ----------
+# ---------- Atualizações ----------
 
-def ram_gb():
-    try:
-        if sys.platform == "win32":
-            import ctypes
-
-            class MS(ctypes.Structure):
-                _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
-                            ("avail", ctypes.c_ulonglong), ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong),
-                            ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong), ("ae", ctypes.c_ulonglong)]
-            m = MS()
-            m.l = ctypes.sizeof(MS)
-            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-            return round(m.total / 1024 ** 3)
-        if sys.platform == "darwin":
-            return round(int(subprocess.check_output(["sysctl", "-n", "hw.memsize"])) / 1024 ** 3)
-        return round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3)
-    except Exception:
-        return None
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-def gpu():
-    try:
-        out = subprocess.check_output(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-                                      timeout=5, stderr=subprocess.DEVNULL, text=True)
-        return "; ".join(line.strip() for line in out.splitlines() if line.strip())
-    except Exception:
-        return "Apple Silicon" if sys.platform == "darwin" and platform.machine() == "arm64" else ""
+def targets():
+    """Os únicos ficheiros que o site pode atualizar, e onde ficam. Nomes vindos do site fora desta lista são ignorados."""
+    return {"ollama_agente.py": LAUNCHER, "agente_core.py": CODE_DIR / "agente_core.py"}
 
 
-def machine_info(ollama):
-    try:
-        ollama_version = http("GET", f"{ollama}/api/version", timeout=5).get("version", "")
-    except Exception:
-        ollama_version = ""
-    return {
-        "hostname": socket.gethostname(),
-        "os": f"{platform.system()} {platform.release()}",
-        "cpu": f"{platform.machine()} · {os.cpu_count()} núcleos",
-        "ram_gb": ram_gb(),
-        "gpu": gpu(),
-        "ollama": ollama_version,
-        "agent": VERSION,
-        "python": platform.python_version(),
-    }
+def sync(cfg):
+    """
+    Descarrega do site os ficheiros do agente que mudaram. Devolve (versão, o lançador mudou?).
+    Cada ficheiro tem de bater certo com a impressão digital anunciada e de compilar antes de substituir o antigo,
+    que fica guardado como .bak.
+    """
+    manifest = http("GET", cfg["site"] + "/api/nodes/agent", token=cfg["token"], timeout=30)
+    if manifest.get("version") == cfg.get("agent_bad") and targets()["agente_core.py"].exists():
+        return cfg.get("agent_version", ""), False  # esta versão já falhou aqui: fica a que funciona
+    launcher_changed = False
+    for name, target in targets().items():
+        want = (manifest.get("files") or {}).get(name)
+        if not want or (target.exists() and sha256(target.read_bytes()) == want):
+            continue
+        data = http("GET", f"{cfg['site']}/api/nodes/agent/{name}", token=cfg["token"], timeout=60, raw=True)
+        if sha256(data) != want:
+            raise RuntimeError(f"{name}: o ficheiro recebido não bate certo com a impressão digital anunciada.")
+        compile(data, name, "exec")  # SyntaxError aqui: fica a versão antiga
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            shutil.copy2(target, target.with_name(target.name + ".bak"))
+        tmp = target.with_name(target.name + ".novo")
+        tmp.write_bytes(data)
+        os.replace(tmp, target)
+        log(f"Atualizado: {name}")
+        launcher_changed |= target == LAUNCHER
+    return manifest["version"], launcher_changed
 
 
-# ---------- Agente ----------
+def restore_backup(name):
+    target = targets()[name]
+    bak = target.with_name(target.name + ".bak")
+    if bak.exists():
+        os.replace(bak, target)
+        return True
+    return False
 
-class Agent:
-    def __init__(self, site, token, ollama, max_jobs, allow):
-        self.site = site.rstrip("/")
-        self.token = token
-        self.ollama = ollama.rstrip("/")
-        self.max_jobs = max_jobs
-        self.allow = allow  # lista de modelos permitidos (vazia = todos)
-        self.busy = 0
-        self.lock = threading.Lock()
-        self.info = machine_info(self.ollama)
-        self.last_heartbeat = 0
 
-    def api(self, method, path, data=None, timeout=60):
-        return http(method, self.site + "/api/nodes" + path, data, self.token, timeout)
+def load_core():
+    # Sempre um módulo novo, lido do ficheiro (sem a cache .pyc, que podia ficar com a versão anterior).
+    path = targets()["agente_core.py"]
+    module = types.ModuleType("agente_core")
+    module.__file__ = str(path)
+    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    return module
 
-    def models(self):
-        tags = http("GET", f"{self.ollama}/api/tags", timeout=10).get("models", [])
-        try:
-            loaded = http("GET", f"{self.ollama}/api/ps", timeout=10).get("models", [])
-        except Exception:
-            loaded = []
-        keep = lambda m: not self.allow or m.get("name") in self.allow or m.get("name", "").split(":")[0] in self.allow
-        slim = lambda m: {"name": m.get("name"), "size": m.get("size", 0), "details": m.get("details", {})}
-        return [slim(m) for m in tags if keep(m)], [slim(m) for m in loaded if keep(m)]
 
-    def heartbeat(self):
-        try:
-            models, loaded = self.models()
-        except Exception as e:
-            log("Ollama não responde em", self.ollama, "—", e)
-            models, loaded = [], []
-        r = self.api("POST", "/heartbeat", {"info": self.info, "models": models, "loaded": loaded, "max_jobs": self.max_jobs})
-        self.last_heartbeat = time.time()
-        return r, models
-
-    def run(self):
-        r, models = self.heartbeat()
-        log(f"Ligado a {self.site} como «{r.get('name')}» com {len(models)} modelo(s):",
-            ", ".join(m["name"] for m in models) or "(nenhum — instale um com: ollama pull llama3.2)")
-        backoff = 2
-        while True:
-            try:
-                if time.time() - self.last_heartbeat > HEARTBEAT_EVERY:
-                    self.heartbeat()
-                if self.busy >= self.max_jobs:
-                    time.sleep(0.5)
-                    continue
-                job = self.api("GET", "/jobs/next?wait=20", timeout=60).get("job")
-                backoff = 2
-                if job:
-                    with self.lock:
-                        self.busy += 1
-                    threading.Thread(target=self.do_job, args=(job,), daemon=True).start()
-            except HttpError as e:
-                if e.status in (401, 403):
-                    log("O site recusou a chave:", e, "\nGere um código novo no backoffice e corra com --codigo.")
-                    sys.exit(1)
-                log("Erro do site:", e)
-                time.sleep(backoff)
-                backoff = min(backoff * 2, 60)
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
-                log("Sem ligação ao site:", e, f"— nova tentativa em {backoff} s")
-                time.sleep(backoff)
-                backoff = min(backoff * 2, 60)
-
-    # --- um pedido ---
-
-    def report(self, uid, data):
-        """Envia ao site; devolve False se o pedido foi cancelado."""
-        for attempt in range(5):
-            try:
-                return not self.api("POST", f"/jobs/{uid}", data, timeout=30).get("cancelled")
-            except HttpError as e:
-                if e.status == 404:
-                    return False
-                time.sleep(2 * (attempt + 1))
-            except (urllib.error.URLError, TimeoutError, OSError):
-                time.sleep(2 * (attempt + 1))
-        return False
-
-    def do_job(self, job):
-        uid, kind, model, req = job["id"], job["kind"], job["model"], job.get("request", {})
-        log(f"Pedido {uid[:8]} · {kind} · {model}")
-        started = time.time()
-        try:
-            if self.allow and model not in self.allow and model.split(":")[0] not in self.allow:
-                raise RuntimeError("Modelo não permitido neste computador.")
-            if kind == "embed":
-                r = http("POST", f"{self.ollama}/api/embed", {"model": model, "input": req.get("input", [])}, timeout=600)
-                self.report(uid, {"done": True, "result": {"embeddings": r.get("embeddings", [])},
-                                  "prompt_tokens": r.get("prompt_eval_count", 0)})
-            else:
-                self.stream(uid, kind, model, req)
-            log(f"Pedido {uid[:8]} concluído em {time.time() - started:.1f} s")
-        except Exception as e:
-            log(f"Pedido {uid[:8]} falhou:", e)
-            self.report(uid, {"done": True, "error": str(e)[:500] or "Erro no computador."})
-        finally:
-            with self.lock:
-                self.busy -= 1
-
-    def stream(self, uid, kind, model, req):
-        if kind == "chat":
-            url, body = "/api/chat", {"model": model, "messages": req.get("messages", [])}
-        else:
-            url, body = "/api/generate", {"model": model, "prompt": req.get("prompt", "")}
-            if req.get("system"):
-                body["system"] = req["system"]
-        body["stream"] = True
-        if req.get("options"):
-            body["options"] = req["options"]
-        if req.get("format"):
-            body["format"] = req["format"]
-        http_req = urllib.request.Request(self.ollama + url, data=json.dumps(body).encode(), method="POST",
-                                          headers={"Content-Type": "application/json"})
-        buf, last_send, final = "", time.time(), {}
-        with urllib.request.urlopen(http_req, timeout=900) as r:
-            for line in r:
-                if not line.strip():
-                    continue
-                part = json.loads(line)
-                if part.get("error"):
-                    raise RuntimeError(part["error"])
-                buf += (part.get("message") or {}).get("content", "") if kind == "chat" else part.get("response", "")
-                if part.get("done"):
-                    final = part
-                    break
-                if buf and time.time() - last_send >= SEND_EVERY:
-                    if not self.report(uid, {"append": buf}):
-                        log(f"Pedido {uid[:8]} cancelado no site.")
-                        return
-                    buf, last_send = "", time.time()
-        self.report(uid, {"append": buf, "done": True,
-                          "prompt_tokens": final.get("prompt_eval_count", 0),
-                          "completion_tokens": final.get("eval_count", 0)})
+def restart(log_file):
+    """Volta a arrancar o lançador (só quando ele próprio mudou)."""
+    args = [sys.executable, str(LAUNCHER)] + (["--log", log_file] if log_file else [])
+    log("O lançador mudou: a reiniciar…")
+    sys.stdout.flush()
+    if sys.platform == "win32":
+        subprocess.Popen(args, close_fds=True)  # os.execv no Windows não lida bem com espaços nos caminhos
+        os._exit(0)
+    os.execv(sys.executable, args)
 
 
 # ---------- Arranque ----------
@@ -313,8 +201,27 @@ def install_windows_startup():
     exe = pythonw if pythonw.exists() else Path(sys.executable)
     startup = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup/ollama_agente.cmd"
     log_file = CONFIG.with_suffix(".log")
-    startup.write_text(f'@echo off\r\nstart "" "{exe}" "{Path(__file__).resolve()}" --log "{log_file}"\r\n', encoding="utf-8")
+    startup.write_text(f'@echo off\r\nstart "" "{exe}" "{LAUNCHER}" --log "{log_file}"\r\n', encoding="utf-8")
     print(f"Pronto: o agente arranca ao entrar no Windows ({startup}).\nRegisto em {log_file}")
+
+
+def pair(cfg, code):
+    info = {"hostname": platform.node(), "os": f"{platform.system()} {platform.release()}",
+            "agent": LAUNCHER_VERSION, "python": platform.python_version()}
+    try:
+        r = http("POST", cfg["site"] + "/api/nodes/pair", {"code": code, "info": info})
+    except HttpError as e:
+        sys.exit(f"Não foi possível emparelhar: {e}")
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        hint = ""
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            hint = ("\nO Python não encontrou os certificados de raiz. No macOS, abra a pasta Aplicações → Python 3.x"
+                    " e corra «Install Certificates.command», ou instale-os com: python3 -m pip install certifi")
+        sys.exit(f"Sem ligação a {cfg['site']}: {reason}{hint}")
+    cfg["token"] = r["token"]
+    save_config(cfg)
+    log(f"Emparelhado como «{r['node']['name']}». Chave guardada em {CONFIG}")
 
 
 def main():
@@ -325,6 +232,8 @@ def main():
     p.add_argument("--max-pedidos", type=int, default=None, help="pedidos em simultâneo (por omissão 1)")
     p.add_argument("--modelos", default=None, help="só disponibilizar estes modelos, separados por vírgulas")
     p.add_argument("--instalar", action="store_true", help="arrancar sozinho ao entrar no Windows")
+    p.add_argument("--sem-atualizar", action="store_true", help="não atualizar o agente a partir do site (fica guardado)")
+    p.add_argument("--atualizar", action="store_true", help="voltar a ligar as atualizações a partir do site")
     p.add_argument("--log", help=argparse.SUPPRESS)
     a = p.parse_args()
 
@@ -338,8 +247,11 @@ def main():
     for key, val in (("site", a.site), ("ollama", a.ollama), ("max_jobs", a.max_pedidos), ("models", a.modelos)):
         if val is not None:
             cfg[key] = val
+    if a.sem_atualizar or a.atualizar:
+        cfg["auto_update"] = bool(a.atualizar)
     cfg.setdefault("ollama", "http://127.0.0.1:11434")
     cfg.setdefault("max_jobs", 1)
+    cfg.setdefault("auto_update", True)
     if not cfg.get("site"):
         p.error("indique --site https://… (só da primeira vez)")
     cfg["site"] = cfg["site"].rstrip("/")
@@ -347,33 +259,53 @@ def main():
         p.error("o site tem de usar https://")
 
     if a.codigo:
-        info = machine_info(cfg["ollama"])
-        try:
-            r = http("POST", cfg["site"] + "/api/nodes/pair", {"code": a.codigo, "info": info})
-        except HttpError as e:
-            sys.exit(f"Não foi possível emparelhar: {e}")
-        except (urllib.error.URLError, OSError) as e:
-            reason = getattr(e, "reason", e)
-            hint = ""
-            if isinstance(reason, ssl.SSLCertVerificationError):
-                hint = ("\nO Python não encontrou os certificados de raiz. No macOS, abra a pasta Aplicações → Python 3.x"
-                        " e corra «Install Certificates.command», ou instale-os com: python3 -m pip install certifi")
-            sys.exit(f"Sem ligação a {cfg['site']}: {reason}{hint}")
-        cfg["token"] = r["token"]
-        save_config(cfg)
-        log(f"Emparelhado como «{r['node']['name']}». Chave guardada em {CONFIG}")
+        pair(cfg, a.codigo)
     elif not cfg.get("token"):
         p.error("da primeira vez indique --codigo (criado no backoffice, em Computadores IA)")
-    else:
-        save_config(cfg)
+    save_config(cfg)
 
-    allow = [m.strip() for m in str(cfg.get("models") or "").split(",") if m.strip()]
-    agent = Agent(cfg["site"], cfg["token"], cfg["ollama"], max(1, int(cfg["max_jobs"])), allow)
-    try:
-        agent.run()
-    except KeyboardInterrupt:
-        log("Parado.")
+    core_path = targets()["agente_core.py"]
+    while True:
+        # 1. Ficheiros do site (sempre da primeira vez; depois só se as atualizações estiverem ligadas).
+        if cfg["auto_update"] or not core_path.exists():
+            try:
+                version, launcher_changed = sync(cfg)
+                if version != cfg.get("agent_version"):
+                    cfg["agent_prev"], cfg["agent_version"] = cfg.get("agent_version", ""), version
+                    save_config(cfg)
+                if launcher_changed:
+                    restart(a.log)
+            except HttpError as e:
+                if e.status in (401, 403):
+                    sys.exit(f"O site recusou a chave: {e}\nGere um código novo no backoffice e corra com --codigo.")
+                log("Não foi possível verificar atualizações:", e)
+            except Exception as e:
+                log("Não foi possível verificar atualizações:", e)
+            if not core_path.exists():
+                log("Ainda não há núcleo do agente neste computador; nova tentativa em 30 s.")
+                time.sleep(30)
+                continue
 
+        # 2. Correr o núcleo. Se uma versão nova rebentar, volta à anterior e não insiste nessa versão.
+        version = cfg.get("agent_version", "")
+        try:
+            result = load_core().run(sys.modules[__name__], cfg, version)
+        except KeyboardInterrupt:
+            log("Parado.")
+            return
+        except SystemExit:
+            raise
+        except Exception as e:
+            log("O agente falhou:", repr(e))
+            if version and restore_backup("agente_core.py"):
+                log(f"Voltei à versão anterior; a versão {version} do site fica de lado até haver outra.")
+                cfg["agent_bad"], cfg["agent_version"] = version, cfg.get("agent_prev", "")
+                save_config(cfg)
+            time.sleep(10)
+            continue
+        if result != "update":
+            return
+        log("A atualizar o agente…")
 
 if __name__ == "__main__":
     main()

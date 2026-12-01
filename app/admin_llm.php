@@ -82,7 +82,7 @@ function route_admin_llm(string $sub, string $method): bool
 
 function llm_node_delete(int $id): void
 {
-    db()->prepare("UPDATE llm_jobs SET status = 'queued', node_id = NULL, output = '', started_at = NULL WHERE node_id = ? AND status = 'running'")
+    db()->prepare("UPDATE llm_jobs SET status = 'queued', node_id = NULL, output = '', thinking = '', started_at = NULL WHERE node_id = ? AND status = 'running'")
         ->execute([$id]);
     db()->prepare('DELETE FROM llm_nodes WHERE id = ?')->execute([$id]);
 }
@@ -130,7 +130,8 @@ function llm_ago(int $ts): string
 
 /* ---------- Conversas (chat com memória) ---------- */
 
-const LLM_CHAT_BUDGET = 24000;   // caracteres de histórico enviados ao modelo (as mensagens mais antigas ficam de fora)
+const LLM_CHAT_BUDGET = 16000;   // caracteres de histórico enviados ao modelo (as mensagens mais antigas ficam de fora)
+const LLM_CHAT_CTX = 8192;       // janela de contexto pedida ao Ollama nas conversas (tokens)
 const LLM_MEMORY_MAX = 8000;     // caracteres da memória permanente
 
 /*
@@ -284,7 +285,9 @@ function llm_chat_send(array $chat, string $text): void
     $id = (int) $chat['id'];
     db()->prepare("INSERT INTO llm_chat_messages (chat_id, role, content, status, created_at) VALUES (?, 'user', ?, 'done', ?)")
         ->execute([$id, $text, now()]);
-    $job = llm_job_create('chat', $chat['model'], ['messages' => llm_chat_context($chat), 'options' => (object) []], 'conversa #' . $id);
+    // O Ollama corta o início da conversa (instruções e memória incluídas) se não couber na janela de contexto,
+    // que por omissão é pequena; 8192 tokens chegam para o histórico (LLM_CHAT_BUDGET) e para a resposta.
+    $job = llm_job_create('chat', $chat['model'], ['messages' => llm_chat_context($chat), 'options' => ['num_ctx' => LLM_CHAT_CTX]], 'conversa #' . $id);
     db()->prepare("INSERT INTO llm_chat_messages (chat_id, role, job_uid, status, model, created_at) VALUES (?, 'assistant', ?, 'pending', ?, ?)")
         ->execute([$id, $job['uid'], $job['model'], now()]);
     db()->prepare('UPDATE llm_chats SET updated_at = ? WHERE id = ?')->execute([now(), $id]);
@@ -300,9 +303,9 @@ function llm_chat_finalize(int $chatId): void
         }
         if (llm_job_finished($job)) {
             $ok = $job['status'] === 'done';
-            db()->prepare('UPDATE llm_chat_messages SET content = ?, status = ? WHERE id = ?')->execute([
+            db()->prepare('UPDATE llm_chat_messages SET content = ?, thinking = ?, status = ? WHERE id = ?')->execute([
                 $ok ? $job['output'] : ($job['output'] !== '' ? $job['output'] . "\n\n" : '') . '[' . ($job['error'] ?: 'Cancelado.') . ']',
-                $ok ? 'done' : 'error', $m['id'],
+                $job['thinking'], $ok ? 'done' : 'error', $m['id'],
             ]);
         }
     }

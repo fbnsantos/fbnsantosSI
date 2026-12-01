@@ -324,6 +324,14 @@ function migrate(PDO $pdo): void
     CREATE INDEX IF NOT EXISTS llm_chat_messages_chat ON llm_chat_messages (chat_id, id);
     SQL);
 
+    // Raciocínio dos modelos que «pensam» antes de responder (qwen3, deepseek-r1, gpt-oss…), à parte da resposta.
+    foreach (['llm_jobs', 'llm_chat_messages'] as $table) {
+        $cols = array_column($pdo->query("PRAGMA table_info($table)")->fetchAll(), 'name');
+        if (!in_array('thinking', $cols, true)) {
+            $pdo->exec("ALTER TABLE $table ADD COLUMN thinking TEXT NOT NULL DEFAULT ''");
+        }
+    }
+
     foreach (['pages', 'posts'] as $table) {
         $cols = array_column($pdo->query("PRAGMA table_info($table)")->fetchAll(), 'name');
         if (!in_array('review_status', $cols, true)) {

@@ -25,6 +25,10 @@ $messages = $request['messages'] ?? [];
     <?php endforeach; ?>
     <?php if (isset($request['prompt'])): ?><div class="deploy-log"><?= e($request['prompt']) ?></div><?php endif; ?>
     <p><span class="badge pub">resposta</span></p>
+    <details class="chat-think" id="llm-think-box" open<?= $job['thinking'] === '' ? ' hidden' : '' ?>>
+        <summary>Raciocínio do modelo</summary>
+        <div class="chat-think-text" id="llm-think"><?= e($job['thinking']) ?></div>
+    </details>
     <div class="deploy-log" id="llm-output" style="max-height:none"><?= e($job['output']) ?></div>
     <p class="notice error" id="llm-error"<?= $job['error'] === '' ? ' hidden' : '' ?>><?= e($job['error']) ?></p>
 </section>
@@ -37,9 +41,13 @@ $messages = $request['messages'] ?? [];
     const url = '/admin/llm/jobs/<?= e($job['uid']) ?>.json';
     const poll = async () => {
         try {
-            const r = await fetch(url + '?since=' + new Blob([out.textContent]).size, { headers: { Accept: 'application/json' } });
+            const r = await fetch(url + '?since=' + (new Blob([out.textContent]).size + new Blob([document.getElementById('llm-think').textContent]).size), { headers: { Accept: 'application/json' } });
             const j = await r.json();
             out.textContent = j.output || '';
+            if (j.thinking) {
+                document.getElementById('llm-think-box').hidden = false;
+                document.getElementById('llm-think').textContent = j.thinking;
+            }
             document.getElementById('llm-status').textContent = STATUS[j.status] || j.status;
             document.getElementById('llm-node').textContent = j.node ? '· computador: ' + j.node : '';
             if (j.error) {

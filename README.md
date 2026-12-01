@@ -188,7 +188,7 @@ lado a lado) e histórico de versões. Servem para planear e escrever em conjunt
 ## Computadores IA (modelos Ollama)
 
 Liga computadores com modelos a correr no [Ollama](https://ollama.com) ao site, para os usar no backoffice e
-a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin_llm.php`, agente em `app/agent/ollama_agente.py`.
+a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin_llm.php`, agente em `app/agent/` (`ollama_agente.py` + `agente_core.py`).
 
 - **Como funciona:** cada computador corre um agente em Python (só biblioteca padrão, Python 3.9+) que liga **ele** ao site
   por HTTPS: dá sinal de vida a cada 30 s com os modelos instalados, pergunta se há pedidos (espera até 20 s por cada pergunta),
@@ -197,15 +197,26 @@ a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin
 - **Ligar um PC:** backoffice → *Computadores IA* → *Criar código de ligação* → no PC
   `python ollama_agente.py --site https://fbnsantos.com --codigo XXXX-XXXX` (uma vez; depois só `python ollama_agente.py`;
   `--instalar` põe-no a arrancar com o Windows; `--modelos a,b` limita os modelos partilhados; `--max-pedidos 2` corre dois em paralelo).
+- **Atualizações do agente:** `ollama_agente.py` é o lançador (o que se descarrega uma vez); o trabalho está em
+  `agente_core.py`, que o lançador vai buscar ao site e guarda em `~/.ollama_agente/`. Para atualizar todos os PCs basta
+  publicar alterações a estes ficheiros: o site anuncia uma versão nova (impressão digital dos ficheiros) no sinal de vida e
+  cada agente, quando acaba os pedidos em curso, descarrega o que mudou (confere o SHA-256 e se compila), recarrega o núcleo
+  e, se o lançador também mudou, reinicia-se. Se a versão nova rebentar, volta à anterior e ignora essa versão.
+  `--sem-atualizar` desliga isto num PC (`--atualizar` volta a ligar). O backoffice mostra a versão de cada agente.
+  Atenção: quem conseguir alterar estes ficheiros no servidor corre código em todos os PCs ligados.
 - **Fila:** os pedidos vão para um PC ligado que tenha o modelo. Se o PC deixar de responder, o pedido volta à fila (uma vez);
   sem PC disponível em 10 min dá erro. O histórico fica 30 dias.
 - **Programas (formato OpenAI)**, com as chaves de *API / IA*: `GET /api/llm/v1/models`, `POST /api/llm/v1/chat/completions`
   (com ou sem `stream`; espera até 110 s), `POST /api/llm/v1/embeddings`, `GET /api/llm/nodes`; para respostas longas,
   `POST /api/llm/jobs` → `GET /api/llm/jobs/{id}?wait=20` / `DELETE`.
 - **Conversas** (*Computadores IA → Conversas*): chat no backoffice com a resposta a aparecer ao vivo. Cada conversa guarda
-  o histórico, que o modelo recebe de novo a cada mensagem (até ~24 mil caracteres; as mais antigas ficam de fora), as suas
-  instruções e o modelo (pode mudar a meio). A **memória permanente** são notas sobre si e as suas preferências, juntas a
-  todas as conversas que a tenham ligada; edita-se no painel ao lado ou com **Lembrar** numa mensagem.
+  o histórico, que o modelo recebe de novo a cada mensagem (até ~16 mil caracteres, com janela de contexto de 8192 tokens;
+  as mais antigas ficam de fora), as suas instruções e o modelo (pode mudar a meio). A **memória permanente** são notas
+  sobre si e as suas preferências, juntas a todas as conversas que a tenham ligada; edita-se no painel ao lado ou com
+  **Lembrar** numa mensagem.
+- **Raciocínio:** os modelos que pensam antes de responder (qwen3, deepseek-r1, gpt-oss…) mostram o raciocínio ao vivo, à
+  parte da resposta (na API OpenAI vem em `reasoning_content`). O agente avisa o site a cada 20 s enquanto o modelo
+  carrega ou pensa, para o pedido não ser dado como parado, e pede ao Ollama que mantenha o modelo carregado 30 min.
 - **No próprio site:** `llm_chat($modelo, $mensagens)` corre um pedido e espera pela resposta.
 - **Alojamento partilhado:** cada agente ligado e cada pedido à espera ocupam um processo PHP enquanto esperam;
   com poucos PCs não é problema. O Mod_Security pode bloquear pedidos cujo texto pareça código ou SQL.

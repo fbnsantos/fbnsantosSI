@@ -144,7 +144,7 @@ function llm_job_finished(array $j): bool
 function llm_housekeeping(): void
 {
     $now = time();
-    db()->prepare("UPDATE llm_jobs SET status = 'queued', node_id = NULL, output = '', started_at = NULL
+    db()->prepare("UPDATE llm_jobs SET status = 'queued', node_id = NULL, output = '', thinking = '', started_at = NULL
         WHERE status = 'running' AND heartbeat_at < ? AND attempts < 2")->execute([$now - LLM_JOB_STALE]);
     db()->prepare("UPDATE llm_jobs SET status = 'error', error = 'O computador deixou de responder.', finished_at = ?
         WHERE status = 'running' AND heartbeat_at < ?")->execute([$now, $now - LLM_JOB_STALE]);
@@ -194,13 +194,13 @@ function llm_claim_job(array $node): ?array
     }
 }
 
-/** Espera até o pedido acabar ou ter texto novo; devolve a linha atualizada. */
+/** Espera até o pedido acabar ou ter texto novo (resposta + raciocínio, em bytes); devolve a linha atualizada. */
 function llm_job_wait(string $uid, int $seconds, int $sinceBytes = -1): array
 {
     $end = microtime(true) + $seconds;
     do {
         $j = llm_job($uid);
-        if (!$j || llm_job_finished($j) || ($sinceBytes >= 0 && strlen($j['output']) > $sinceBytes)) {
+        if (!$j || llm_job_finished($j) || ($sinceBytes >= 0 && strlen($j['output']) + strlen($j['thinking']) > $sinceBytes)) {
             return $j ?? [];
         }
         usleep(400_000);
@@ -240,6 +240,9 @@ function llm_job_out(array $j, bool $full = true): array
     ];
     if ($full) {
         $out['output'] = $j['output'];
+        if ($j['thinking'] !== '') {
+            $out['thinking'] = $j['thinking'];
+        }
         if ($j['result'] !== '') {
             $out['result'] = llm_json($j['result']);
         }
@@ -251,6 +254,26 @@ function llm_job_out(array $j, bool $full = true): array
 }
 
 /* ---------- API dos agentes ---------- */
+
+/** Ficheiros do agente que os computadores descarregam e mantêm atualizados (estão em app/agent/). */
+const LLM_AGENT_FILES = ['ollama_agente.py', 'agente_core.py'];
+
+/** Impressão digital de cada ficheiro e uma versão curta que muda sempre que algum muda (basta publicar o código). */
+function llm_agent_manifest(): array
+{
+    static $manifest = null;
+    if ($manifest === null) {
+        $files = [];
+        foreach (LLM_AGENT_FILES as $name) {
+            $path = __DIR__ . '/agent/' . $name;
+            if (is_file($path)) {
+                $files[$name] = hash_file('sha256', $path);
+            }
+        }
+        $manifest = ['version' => substr(hash('sha256', json_encode($files)), 0, 10), 'files' => $files];
+    }
+    return $manifest;
+}
 
 function llm_node_auth(): array
 {
@@ -346,7 +369,23 @@ function route_api_nodes(string $sub, string $method): never
             max(1, min(8, (int) ($b['max_jobs'] ?? 1))),
             time(), client_ip(), $node['id'],
         ]);
-        api_send(['ok' => true, 'name' => $node['name'], 'heartbeat_every' => 30]);
+        api_send(['ok' => true, 'name' => $node['name'], 'heartbeat_every' => 30, 'agent_version' => llm_agent_manifest()['version']]);
+    }
+
+    if ($sub === '/agent' && $method === 'GET') {
+        api_send(llm_agent_manifest());
+    }
+
+    if (preg_match('#^/agent/([a-z_]+\.py)$#', $sub, $m) && $method === 'GET' && in_array($m[1], LLM_AGENT_FILES, true)) {
+        $path = __DIR__ . '/agent/' . $m[1];
+        if (!is_file($path)) {
+            api_error(404, 'Ficheiro não encontrado.');
+        }
+        header('Content-Type: text/x-python; charset=utf-8');
+        header('Content-Length: ' . filesize($path));
+        header('Cache-Control: no-store');
+        readfile($path);
+        exit;
     }
 
     if ($sub === '/jobs/next' && in_array($method, ['GET', 'POST'], true)) {
@@ -381,14 +420,17 @@ function route_api_nodes(string $sub, string $method): never
             api_send(['ok' => false, 'cancelled' => true]); // cancelado, expirou ou entregue a outro PC
         }
         $b = api_body();
+        // append: resposta; think: raciocínio. Um envio vazio serve só para dizer «ainda estou a trabalhar».
         $append = is_string($b['append'] ?? null) ? $b['append'] : '';
-        if (strlen($job['output']) + strlen($append) > LLM_MAX_OUTPUT) {
-            $append = '';
+        $think = is_string($b['think'] ?? null) ? $b['think'] : '';
+        if (strlen($job['output']) + strlen($job['thinking']) + strlen($append) + strlen($think) > LLM_MAX_OUTPUT) {
+            $append = $think = '';
             $b['done'] = true;
             $b['error'] = 'Resposta demasiado grande.';
         }
         $now = time();
-        db()->prepare('UPDATE llm_jobs SET output = output || ?, heartbeat_at = ? WHERE id = ?')->execute([$append, $now, $job['id']]);
+        db()->prepare('UPDATE llm_jobs SET output = output || ?, thinking = thinking || ?, heartbeat_at = ? WHERE id = ?')
+            ->execute([$append, $think, $now, $job['id']]);
         if (!empty($b['done'])) {
             $error = mb_substr(trim((string) ($b['error'] ?? '')), 0, 1000);
             $result = is_array($b['result'] ?? null) ? json_encode($b['result'], JSON_UNESCAPED_UNICODE) : '';
@@ -504,10 +546,15 @@ function llm_chat_completion(array $token): never
             flush();
         };
         $chunk(['role' => 'assistant', 'content' => ''], null);
-        $sent = 0;
+        $sent = $sentThink = 0;
         $end = time() + LLM_SYNC_WAIT;
         while (true) {
-            $j = llm_job_wait($job['uid'], max(1, $end - time()), $sent);
+            $j = llm_job_wait($job['uid'], max(1, $end - time()), $sent + $sentThink);
+            if (strlen($j['thinking'] ?? '') > $sentThink) {
+                // Raciocínio no campo usado pelo DeepSeek e afins; os clientes que não o conhecem ignoram-no.
+                $chunk(['reasoning_content' => substr($j['thinking'], $sentThink)], null);
+                $sentThink = strlen($j['thinking']);
+            }
             if (strlen($j['output'] ?? '') > $sent) {
                 $chunk(['content' => substr($j['output'], $sent)], null);
                 $sent = strlen($j['output']);
@@ -542,7 +589,7 @@ function llm_chat_completion(array $token): never
         'created' => $created,
         'model' => $j['model'],
         'system_fingerprint' => $node,
-        'choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => $j['output']], 'finish_reason' => 'stop']],
+        'choices' => [['index' => 0, 'message' => array_filter(['role' => 'assistant', 'content' => $j['output'], 'reasoning_content' => $j['thinking']], fn($v) => $v !== '') + ['content' => ''], 'finish_reason' => 'stop']],
         'usage' => ['prompt_tokens' => (int) $j['prompt_tokens'], 'completion_tokens' => (int) $j['completion_tokens'],
             'total_tokens' => (int) $j['prompt_tokens'] + (int) $j['completion_tokens']],
     ]);

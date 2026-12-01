@@ -2,6 +2,7 @@
 $site = rtrim(abs_url('/'), '/');
 $base = $site . '/api/llm/v1';
 $online = array_filter($nodes, 'llm_node_online');
+$agentVersion = llm_agent_manifest()['version'];
 ?>
 <div class="head">
     <h1>Computadores IA</h1>
@@ -20,7 +21,8 @@ $online = array_filter($nodes, 'llm_node_online');
         <ol class="steps">
             <li>No computador, instale o <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> e pelo menos um modelo
                 (ex.: <code>ollama pull llama3.2</code>), e o <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3.9+</a>.</li>
-            <li>Descarregue o agente: <a class="btn small" href="/admin/llm/agente.py">ollama_agente.py</a> (não precisa de instalar mais nada).</li>
+            <li>Descarregue o agente: <a class="btn small" href="/admin/llm/agente.py">ollama_agente.py</a> (não precisa de instalar mais nada).
+                Da primeira vez ele vai buscar ao site o resto do código e, daí em diante, atualiza-se sozinho.</li>
             <li>Na pasta onde o guardou, corra uma vez:<br>
                 <?php $cmd = 'python ollama_agente.py --site ' . $site . ' --codigo ' . $pair['code']; ?>
                 <code class="copy-line"><?= e($cmd) ?></code> <button type="button" class="btn small" data-copy="<?= e($cmd) ?>">Copiar</button></li>
@@ -51,6 +53,17 @@ $online = array_filter($nodes, 'llm_node_online');
                                 isset($info['ram_gb']) ? $info['ram_gb'] . ' GB RAM' : '', $info['gpu'] ?? '',
                                 isset($info['ollama']) ? 'Ollama ' . $info['ollama'] : '']))) ?>
                         </div>
+                        <?php $av = (string) ($info['agent'] ?? ''); if ($n['token_hash'] !== '' && $av !== ''): ?>
+                            <div class="small">
+                                <?php if ($av === $agentVersion): ?>
+                                    <span class="muted">Agente <?= e($av) ?> · atualizado</span>
+                                <?php elseif (preg_match('/^[0-9a-f]{10}$/', $av)): ?>
+                                    <span class="badge draft" title="Atualiza-se sozinho quando acabar os pedidos em curso (ou tem as atualizações desligadas com --sem-atualizar).">Agente <?= e($av) ?> · a atualizar</span>
+                                <?php else: ?>
+                                    <span class="badge draft" title="Versão sem atualizações automáticas: descarregue o ollama_agente.py de novo e corra-o (não precisa de código novo).">Agente <?= e($av) ?> · antigo, descarregue de novo</span>
+                                <?php endif; ?>
+                            </div>
+                        <?php endif; ?>
                     </td>
                     <td class="nowrap">
                         <?php if ($n['token_hash'] === ''): ?>

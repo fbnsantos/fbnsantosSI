@@ -85,8 +85,18 @@ $modelSelect = function (string $selected) use ($models): string {
                                 <button type="button" class="link" data-copy="<?= e($m['content']) ?>">Copiar</button>
                             <?php endif; ?>
                         </div>
-                        <div class="chat-text"<?= $m['status'] === 'pending' ? ' data-job="' . e($m['job_uid']) . '"' : '' ?>><?=
-                            $m['status'] === 'pending' ? '<span class="muted">A pensar…</span>' : e($m['content']) ?></div>
+                        <?php $isPending = $m['status'] === 'pending'; ?>
+                        <?php if ($isPending || $m['thinking'] !== ''): ?>
+                            <details class="chat-think"<?= $isPending ? ' open hidden' : '' ?>>
+                                <summary>Raciocínio do modelo</summary>
+                                <div class="chat-think-text"><?= e($m['thinking']) ?></div>
+                            </details>
+                        <?php endif; ?>
+                        <?php if ($isPending): ?>
+                            <div class="chat-text" data-job="<?= e($m['job_uid']) ?>" data-age="<?= max(0, time() - strtotime($m['created_at'])) ?>"><span class="muted">A enviar…</span></div>
+                        <?php else: ?>
+                            <div class="chat-text"><?= e($m['content']) ?></div>
+                        <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
                 <div id="fim"></div>
@@ -120,7 +130,8 @@ $modelSelect = function (string $selected) use ($models): string {
                 <form method="post" action="/admin/llm/chat/<?= (int) $chat['id'] ?>/delete">
                     <?= csrf_field() ?><button class="btn small danger-text" data-confirm="Apagar esta conversa?">Apagar conversa</button>
                 </form>
-                <p class="hint">O modelo recebe as mensagens anteriores desta conversa (até ~<?= number_format(LLM_CHAT_BUDGET / 1000) ?> mil caracteres;
+                <p class="hint">Modelos que «pensam» antes de responder (qwen3, deepseek-r1, gpt-oss…) mostram o raciocínio à parte; ele não entra no histórico.
+                    O modelo recebe as mensagens anteriores desta conversa (até ~<?= number_format(LLM_CHAT_BUDGET / 1000) ?> mil caracteres;
                     as mais antigas ficam de fora) e, se ligada, a memória permanente.</p>
             </details>
         <?php endif; ?>
@@ -136,26 +147,52 @@ $modelSelect = function (string $selected) use ($models): string {
     document.getElementById('fim')?.scrollIntoView({ block: 'end' });
     document.querySelector('.chat-form textarea:not([disabled])')?.focus();
 
-    // Resposta ao vivo: vai buscando o texto do pedido; quando acaba, recarrega para a guardar na conversa.
+    // Resposta ao vivo: vai buscando o raciocínio e o texto do pedido; quando acaba, recarrega para o guardar na conversa.
     const box = document.querySelector('.chat-text[data-job]');
     if (!box) return;
+    const think = box.parentNode.querySelector('.chat-think');
+    const thinkText = think.querySelector('.chat-think-text');
+    const thinkSum = think.querySelector('summary');
     const url = '/admin/llm/jobs/' + box.dataset.job + '.json';
-    let text = '';
+    const t0 = Date.now() - (+box.dataset.age || 0) * 1000;
+    let text = '', thought = '', status = 'queued', node = '';
+    const secs = () => Math.round((Date.now() - t0) / 1000) + ' s';
+    const showStatus = () => {
+        if (text) return;
+        let msg;
+        if (status === 'queued') msg = 'Na fila, à espera de um computador…';
+        else if (thought) msg = 'A pensar…';
+        else msg = 'A preparar a resposta' + (node ? ' em ' + node : '') + ' (se o modelo não estava carregado, pode demorar)…';
+        box.innerHTML = '<span class="muted"></span>';
+        box.firstChild.textContent = msg + ' ' + secs();
+        if (thought) thinkSum.textContent = 'Raciocínio do modelo · ' + secs();
+    };
+    const timer = setInterval(showStatus, 1000);
+    const near = () => innerHeight + scrollY > document.body.scrollHeight - 200;
     const poll = async () => {
         try {
-            const r = await fetch(url + '?since=' + new Blob([text]).size, { headers: { Accept: 'application/json' } });
+            const r = await fetch(url + '?since=' + (new Blob([text]).size + new Blob([thought]).size), { headers: { Accept: 'application/json' } });
             const j = await r.json();
-            if (j.output) {
+            const follow = near();
+            status = j.status; node = j.node || '';
+            if (j.thinking && j.thinking !== thought) {
+                thought = j.thinking;
+                think.hidden = false;
+                thinkText.textContent = thought;
+                thinkText.scrollTop = thinkText.scrollHeight;
+            }
+            if (j.output && j.output !== text) {
+                if (!text && thought) { think.open = false; thinkSum.textContent = 'Raciocínio do modelo · ' + secs(); }
                 text = j.output;
                 box.textContent = text;
-                document.getElementById('fim').scrollIntoView({ block: 'end' });
-            } else if (j.status === 'queued') {
-                box.innerHTML = '<span class="muted">Na fila, à espera de um computador…</span>';
             }
-            if (['done', 'error', 'cancelled'].includes(j.status)) { location.reload(); return; }
+            showStatus();
+            if (follow) document.getElementById('fim').scrollIntoView({ block: 'end' });
+            if (['done', 'error', 'cancelled'].includes(j.status)) { clearInterval(timer); location.reload(); return; }
         } catch (_) { await new Promise((ok) => setTimeout(ok, 3000)); }
         poll();
     };
+    showStatus();
     poll();
 })();
 </script>
