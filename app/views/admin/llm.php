@@ -26,7 +26,8 @@ $agentVersion = llm_agent_manifest()['version'];
             <li>Na pasta onde o guardou, corra uma vez:<br>
                 <?php $cmd = 'python ollama_agente.py --site ' . $site . ' --codigo ' . $pair['code']; ?>
                 <code class="copy-line"><?= e($cmd) ?></code> <button type="button" class="btn small" data-copy="<?= e($cmd) ?>">Copiar</button></li>
-            <li>Depois disso basta <code>python ollama_agente.py</code> (a chave fica guardada no computador).
+            <li>Depois disso basta <code>python ollama_agente.py</code> (a chave fica guardada no computador; se repetir o comando
+                com o código, o agente usa a chave guardada e ignora o código).
                 Para arrancar sozinho com o Windows: <code>python ollama_agente.py --instalar</code>.</li>
         </ol>
     </section>

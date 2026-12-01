@@ -205,6 +205,17 @@ def install_windows_startup():
     print(f"Pronto: o agente arranca ao entrar no Windows ({startup}).\nRegisto em {log_file}")
 
 
+def token_ok(cfg):
+    """A chave guardada ainda é aceite por este site? (Sem ligação conta como não: tenta-se emparelhar.)"""
+    try:
+        http("GET", cfg["site"] + "/api/nodes/agent", token=cfg["token"], timeout=20)
+        return True
+    except HttpError as e:
+        return e.status not in (401, 403)  # o site valida a chave antes de tudo: outro erro quer dizer que a aceitou
+    except Exception:
+        return False
+
+
 def pair(cfg, code):
     info = {"hostname": platform.node(), "os": f"{platform.system()} {platform.release()}",
             "agent": LAUNCHER_VERSION, "python": platform.python_version()}
@@ -259,7 +270,13 @@ def main():
         p.error("o site tem de usar https://")
 
     if a.codigo:
-        pair(cfg, a.codigo)
+        # O código só serve uma vez. Se este computador já tem uma chave válida para o site, usa-a e ignora o código
+        # (assim pode repetir o mesmo comando, por exemplo depois de descarregar o agente de novo).
+        if cfg.get("token") and token_ok(cfg):
+            log(f"Este computador já está emparelhado com {cfg['site']}: uso a chave guardada em {CONFIG}"
+                " (o código não é preciso; da próxima vez basta correr sem --codigo).")
+        else:
+            pair(cfg, a.codigo)
     elif not cfg.get("token"):
         p.error("da primeira vez indique --codigo (criado no backoffice, em Computadores IA)")
     save_config(cfg)
