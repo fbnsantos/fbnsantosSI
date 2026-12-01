@@ -35,10 +35,19 @@ function route_admin_llm(string $sub, string $method): bool
         if ($m[2] === 'delete') {
             flash('Computador removido. A chave dele deixou de funcionar.');
         } elseif ($m[2] === 'update') {
-            flash('Pedido enviado: o agente atualiza-se no próximo sinal de vida (até 30 s), depois de acabar os pedidos em curso. '
+            flash('Pedido enviado: o agente atualiza-se no próximo sinal de vida (até ' . llm_heartbeat_every() . ' s), depois de acabar os pedidos em curso. '
                 . 'Se o computador estiver desligado, atualiza-se quando voltar a ligar.');
         }
         redirect('/admin/llm' . ($m[2] === 'code' ? '#ligar' : ''));
+    } elseif ($sub === '/llm/settings' && $method === 'POST') {
+        $s = (int) ($_POST['heartbeat'] ?? 0);
+        if ($s < LLM_HEARTBEAT_MIN || $s > LLM_HEARTBEAT_MAX) {
+            flash('O sinal de vida tem de ser entre ' . LLM_HEARTBEAT_MIN . ' e ' . LLM_HEARTBEAT_MAX . ' segundos.', 'error');
+        } else {
+            setting_set('llm_heartbeat', (string) $s);
+            flash("Sinal de vida a cada $s s. Os agentes passam a usá-lo no próximo sinal.");
+        }
+        redirect('/admin/llm');
     } elseif ($sub === '/llm/test' && $method === 'POST') {
         $model = (string) ($_POST['model'] ?? '');
         $prompt = trim((string) ($_POST['prompt'] ?? ''));

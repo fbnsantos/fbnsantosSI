@@ -114,6 +114,16 @@ $agentVersion = llm_agent_manifest()['version'];
             </tbody>
         </table>
     <?php endif; ?>
+    <h3>Sinal de vida</h3>
+    <form method="post" action="/admin/llm/settings" class="api-token-form">
+        <?= csrf_field() ?>
+        <label>A cada <input type="number" name="heartbeat" value="<?= llm_heartbeat_every() ?>" min="<?= LLM_HEARTBEAT_MIN ?>"
+            max="<?= LLM_HEARTBEAT_MAX ?>" step="1" style="width:6em" required> segundos</label>
+        <button class="btn small">Guardar</button>
+    </form>
+    <p class="hint">De quanto em quanto tempo cada agente diz ao site que está ligado, envia os modelos e vê se há atualizações
+        ou pedidos do backoffice (como «Atualizar agora»). Menos segundos: reage mais depressa, mas faz mais pedidos ao alojamento.
+        Os agentes antigos (antes das atualizações automáticas) usam sempre 30 s.</p>
     <h3>Ligar um computador</h3>
     <form method="post" action="/admin/llm/nodes" class="api-token-form">
         <?= csrf_field() ?>

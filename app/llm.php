@@ -22,7 +22,17 @@
  */
 declare(strict_types=1);
 
-const LLM_ONLINE_SECONDS = 75;      // sem sinal há mais tempo = desligado
+const LLM_ONLINE_SECONDS = 75;      // sem sinal há mais tempo = desligado (com o sinal de vida por omissão)
+const LLM_HEARTBEAT_DEFAULT = 30;   // segundos entre sinais de vida dos agentes (configurável em Computadores IA)
+const LLM_HEARTBEAT_MIN = 5;
+const LLM_HEARTBEAT_MAX = 300;
+
+/** Segundos entre sinais de vida pedidos aos agentes (é também o tempo máximo até um agente ver uma atualização). */
+function llm_heartbeat_every(): int
+{
+    $s = (int) setting('llm_heartbeat', (string) LLM_HEARTBEAT_DEFAULT);
+    return max(LLM_HEARTBEAT_MIN, min(LLM_HEARTBEAT_MAX, $s ?: LLM_HEARTBEAT_DEFAULT));
+}
 const LLM_JOB_STALE = 120;          // pedido a correr sem notícias do PC → volta à fila (ou erro)
 const LLM_QUEUE_TIMEOUT = 600;      // pedido na fila sem PC que o aceite → erro
 const LLM_SYNC_WAIT = 110;          // segundos que /chat/completions espera pela resposta
@@ -40,7 +50,7 @@ function llm_nodes(): array
 
 function llm_node_online(array $n): bool
 {
-    return $n['token_hash'] !== '' && (int) $n['enabled'] === 1 && (int) $n['last_seen'] >= time() - LLM_ONLINE_SECONDS;
+    return $n['token_hash'] !== '' && (int) $n['enabled'] === 1 && (int) $n['last_seen'] >= time() - max(LLM_ONLINE_SECONDS, 2 * llm_heartbeat_every() + 15);
 }
 
 function llm_json(string $s): array
@@ -372,7 +382,7 @@ function route_api_nodes(string $sub, string $method): never
         if ($forced = (int) ($node['update_req'] ?? 0)) {
             db()->prepare('UPDATE llm_nodes SET update_req = 0 WHERE id = ?')->execute([$node['id']]);
         }
-        api_send(['ok' => true, 'name' => $node['name'], 'heartbeat_every' => 30,
+        api_send(['ok' => true, 'name' => $node['name'], 'heartbeat_every' => llm_heartbeat_every(),
             'agent_version' => llm_agent_manifest()['version'], 'update_now' => (bool) $forced]);
     }
 

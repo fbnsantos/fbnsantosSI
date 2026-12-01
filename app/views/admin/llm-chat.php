@@ -95,7 +95,7 @@ $modelSelect = function (string $selected) use ($models): string {
                         <?php if ($isPending): ?>
                             <div class="chat-text" data-job="<?= e($m['job_uid']) ?>" data-age="<?= max(0, time() - strtotime($m['created_at'])) ?>"><span class="muted">A enviar…</span></div>
                         <?php else: ?>
-                            <div class="chat-text"><?= e($m['content']) ?></div>
+                            <div class="chat-text"<?= $m['role'] === 'assistant' && $m['status'] === 'done' ? ' data-md' : '' ?>><?= e($m['content']) ?></div>
                         <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
@@ -138,6 +138,7 @@ $modelSelect = function (string $selected) use ($models): string {
     </section>
 </div>
 
+<script src="/assets/chat-md.js?v=<?= filemtime(ROOT . '/assets/chat-md.js') ?>"></script>
 <script>
 (() => {
     // Ctrl/Cmd+Enter envia.
@@ -184,7 +185,9 @@ $modelSelect = function (string $selected) use ($models): string {
             if (j.output && j.output !== text) {
                 if (!text && thought) { think.open = false; thinkSum.textContent = 'Raciocínio do modelo · ' + secs(); }
                 text = j.output;
-                box.textContent = text;
+                box.innerHTML = window.chatMarkdown ? chatMarkdown(text) : '';
+                if (!window.chatMarkdown) box.textContent = text;
+                box.classList.add('chat-md');
             }
             showStatus();
             if (follow) document.getElementById('fim').scrollIntoView({ block: 'end' });

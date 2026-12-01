@@ -19,7 +19,8 @@ import time
 import urllib.error
 import urllib.request
 
-HEARTBEAT_EVERY = 30
+HEARTBEAT_EVERY = 30  # por omissão; o site pode pedir outro (Computadores IA → Sinal de vida)
+POLL_WAIT = 20  # espera máxima por pedido novo em cada pergunta ao site
 SEND_EVERY = 0.7  # segundos entre envios de bocados da resposta
 ALIVE_EVERY = 20  # enquanto o modelo carrega ou pensa em silêncio, avisa o site de que o pedido continua vivo
 KEEP_LOADED = "30m"  # o Ollama descarrega o modelo ao fim de 5 min sem uso; recarregar demora
@@ -97,6 +98,7 @@ class Agent:
         self.info = machine_info(self.ollama, version)
         self.info["update_error"] = update_error  # aparece no backoffice
         self.last_heartbeat = 0
+        self.heartbeat_every = HEARTBEAT_EVERY
 
     def api(self, method, path, data=None, timeout=60):
         return http(method, self.site + "/api/nodes" + path, data, self.token, timeout)
@@ -119,6 +121,13 @@ class Agent:
             models, loaded = [], []
         r = self.api("POST", "/heartbeat", {"info": self.info, "models": models, "loaded": loaded, "max_jobs": self.max_jobs})
         self.last_heartbeat = time.time()
+        try:
+            every = max(5, min(300, int(r.get("heartbeat_every") or HEARTBEAT_EVERY)))
+        except (TypeError, ValueError):
+            every = HEARTBEAT_EVERY
+        if every != self.heartbeat_every:
+            log(f"Sinal de vida a cada {every} s (definido no backoffice).")
+            self.heartbeat_every = every
         site_version = r.get("agent_version")
         if r.get("update_now") and not self.auto_update:
             log("O backoffice pediu para atualizar, mas as atualizações estão desligadas neste computador (--atualizar liga-as).")
@@ -139,7 +148,7 @@ class Agent:
         backoff = 2
         while True:
             try:
-                if time.time() - self.last_heartbeat > HEARTBEAT_EVERY:
+                if time.time() - self.last_heartbeat >= self.heartbeat_every:
                     self.heartbeat()
                 if self.update_to:
                     # Não aceita pedidos novos; quando os atuais acabarem, o lançador atualiza e volta a arrancar.
@@ -150,7 +159,9 @@ class Agent:
                 if self.busy >= self.max_jobs:
                     time.sleep(0.5)
                     continue
-                job = self.api("GET", "/jobs/next?wait=20", timeout=60).get("job")
+                # A espera por pedidos não passa do intervalo do sinal de vida, para este não se atrasar.
+                wait = max(1, min(POLL_WAIT, int(self.heartbeat_every - (time.time() - self.last_heartbeat))))
+                job = self.api("GET", f"/jobs/next?wait={wait}", timeout=60).get("job")
                 backoff = 2
                 if job:
                     with self.lock:

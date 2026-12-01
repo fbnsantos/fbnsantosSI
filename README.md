@@ -191,7 +191,8 @@ Liga computadores com modelos a correr no [Ollama](https://ollama.com) ao site, 
 a partir de outros programas. Código em `app/llm.php`, backoffice em `app/admin_llm.php`, agente em `app/agent/` (`ollama_agente.py` + `agente_core.py`).
 
 - **Como funciona:** cada computador corre um agente em Python (só biblioteca padrão, Python 3.9+) que liga **ele** ao site
-  por HTTPS: dá sinal de vida a cada 30 s com os modelos instalados, pergunta se há pedidos (espera até 20 s por cada pergunta),
+  por HTTPS: dá sinal de vida com os modelos instalados (a cada 30 s por omissão; muda-se em *Computadores IA → Sinal de vida*,
+  entre 5 e 300 s), pergunta se há pedidos (espera até 20 s por cada pergunta),
   corre-os no Ollama local e devolve a resposta aos bocados. O Ollama fica só em `127.0.0.1`; o agente só conversa,
   gera texto e calcula embeddings (nunca instala nem apaga modelos).
 - **Ligar um PC:** backoffice → *Computadores IA* → *Criar código de ligação* → no PC
